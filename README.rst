@@ -11,6 +11,11 @@
 LRU Dict
 ========
 
+.. note::
+   This is a community fork of `amitdev/lru-dict <https://github.com/amitdev/lru-dict>`_
+   (MIT). It fixes a use-after-free and refcount leaks when an eviction callback
+   mutates the LRU. It is not published to PyPI yet.
+
 A fixed size dict like container which evicts Least Recently Used (LRU) items
 once size limit is exceeded. There are many python implementations available
 which does similar things. This is a fast and efficient C implementation.
