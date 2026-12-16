@@ -191,24 +191,39 @@ lru_add_node_at_head(LRU *self, Node* node)
 static void
 lru_delete_last(LRU *self)
 {
-    PyObject *arglist;
-    PyObject *result;
-    Node* n = self->last;
+    Node *n = self->last;
+    PyObject *key, *value, *callback, *result;
 
-    if (!self->last)
+    if (!n)
         return;
 
-    if (self->callback) {
-        arglist = Py_BuildValue("OO", n->key, n->value);
-        lru_remove_node(self, n);
-        result = PyObject_CallObject(self->callback, arglist);
-        Py_XDECREF(result);
-        Py_DECREF(arglist);
+    /* Hold our own references: the callback (or a __del__ it triggers) may
+     * mutate this LRU and drop every other reference to the node. */
+    Py_INCREF(n);
+    key = n->key;
+    value = n->value;
+    Py_INCREF(key);
+    Py_INCREF(value);
+
+    /* Make the dict and the list consistent *before* running user code. */
+    lru_remove_node(self, n);
+    if (PUT_NODE(self->dict, key, NULL) != 0)
+        PyErr_Clear();
+
+    callback = self->callback;
+    if (callback) {
+        Py_INCREF(callback);
+        result = PyObject_CallFunctionObjArgs(callback, key, value, NULL);
+        if (result)
+            Py_DECREF(result);
+        else
+            PyErr_WriteUnraisable(callback);
+        Py_DECREF(callback);
     }
-    else {
-        lru_remove_node(self, n);
-    }
-    PUT_NODE(self->dict, n->key, NULL);
+
+    Py_DECREF(key);
+    Py_DECREF(value);
+    Py_DECREF(n);
 }
 
 static inline Py_ssize_t
@@ -241,8 +256,9 @@ LRU_seq_contains(LRU *self, PyObject *key)
 }
 
 static PyObject *
-lru_subscript(LRU *self, register PyObject *key)
+lru_subscript(LRU *self, PyObject *key)
 {
+    PyObject *value;
     Node *node = GET_NODE(self->dict, key);
     if (!node) {
         self->misses++;
@@ -258,9 +274,10 @@ lru_subscript(LRU *self, register PyObject *key)
     }
 
     self->hits++;
-    Py_INCREF(node->value);
+    value = node->value;
+    Py_INCREF(value);
     Py_DECREF(node);
-    return node->value;
+    return value;
 }
 
 static PyObject *
@@ -295,16 +312,19 @@ lru_ass_sub(LRU *self, PyObject *key, PyObject *value)
 
     if (value) {
         if (node) {
+            PyObject *old = node->value;
             Py_INCREF(value);
-            Py_DECREF(node->value);
             node->value = value;
 
             lru_remove_node(self, node);
             lru_add_node_at_head(self, node);
+            Py_DECREF(old);  /* may run arbitrary code, so do it last */
 
             res = 0;
         } else {
             node = PyObject_NEW(Node, &NodeType);
+            if (node == NULL)
+                return -1;
             node->key = key;
             node->value = value;
             node->next = node->prev = NULL;
@@ -318,7 +338,9 @@ lru_ass_sub(LRU *self, PyObject *key, PyObject *value)
                     lru_delete_last(self);
                 }
 
-                lru_add_node_at_head(self, node);
+                /* The eviction callback may have removed the new key. */
+                if (PyDict_GetItem(self->dict, key) == (PyObject *)node)
+                    lru_add_node_at_head(self, node);
             }
         }
     } else {
@@ -488,8 +510,10 @@ LRU_popitem(LRU *self, PyObject *args, PyObject *kwds)
         PyErr_SetString(PyExc_KeyError, "popitem(): LRU dict is empty");
         return NULL;
     }
-    lru_ass_sub(self, PyTuple_GET_ITEM(result, 0), NULL);
-    Py_INCREF(result);
+    if (lru_ass_sub(self, PyTuple_GET_ITEM(result, 0), NULL) != 0) {
+        Py_DECREF(result);
+        return NULL;
+    }
     return result;
 }
 

@@ -385,5 +385,86 @@ class TestLRU(unittest.TestCase):
         self.assertEqual(l.values(), [1])
 
 
+    def test_callback_deletes_evicting_key(self):
+        # Eviction callback removes the key being inserted: must not crash
+        # or leave a dangling node in the recency list.
+        evicted = []
+        l = LRU(1)
+
+        def cb(k, v):
+            evicted.append(k)
+            l.pop('new', None)
+
+        l.set_callback(cb)
+        l['old'] = 1
+        l['new'] = 2
+        self.assertEqual(evicted, ['old'])
+        self.assertEqual(len(l), 0)
+        self.assertEqual(l.keys(), [])
+        l['x'] = 3
+        self.assertEqual(l.keys(), ['x'])
+
+    def test_callback_mutates_lru(self):
+        l = LRU(2)
+
+        def cb(k, v):
+            l.clear()
+
+        l.set_callback(cb)
+        for i in range(10):
+            l[i] = str(i)
+        self.assertEqual(len(l), len(l.keys()))
+        self.assertEqual(len(l), len(l.items()))
+
+    def test_callback_sees_consistent_state(self):
+        l = LRU(1)
+        seen = []
+        l.set_callback(lambda k, v: seen.append((k, v, k in l, len(l))))
+        l['a'] = 1
+        l['b'] = 2
+        self.assertEqual(seen, [('a', 1, False, 1)])
+
+    def test_callback_exception_is_not_raised(self):
+        l = LRU(1)
+
+        def cb(k, v):
+            raise RuntimeError('boom')
+
+        l.set_callback(cb)
+        l['a'] = 1
+        l['b'] = 2  # must not leave a pending exception behind
+        self.assertEqual(l.keys(), ['b'])
+
+    def test_overwrite_value_with_reentrant_del(self):
+        l = LRU(2)
+
+        class Evil:
+            def __del__(self):
+                l.clear()
+
+        l['a'] = Evil()
+        l['a'] = 1
+        self.assertEqual(len(l), len(l.keys()))
+
+    def test_popitem_no_leak(self):
+        class Marker:
+            pass
+
+        m = Marker()
+        base = sys.getrefcount(m)
+        l = LRU(5)
+        for i in range(100):
+            l[i] = m
+            l.popitem()
+        self.assertEqual(sys.getrefcount(m), base)
+        self.assertEqual(len(l), 0)
+
+    def test_subscript_returns_value(self):
+        l = LRU(2)
+        v = object()
+        l['a'] = v
+        self.assertIs(l['a'], v)
+
+
 if __name__ == '__main__':
     unittest.main()
