@@ -622,6 +622,8 @@ static PySequenceMethods lru_as_sequence = {
 };
 
 static PyMethodDef LRU_methods[] = {
+    {"__class_getitem__", (PyCFunction)Py_GenericAlias, METH_O | METH_CLASS,
+                    PyDoc_STR("See PEP 585: LRU[KT, VT] returns a types.GenericAlias")},
     {"__contains__", (PyCFunction)LRU_contains_key, METH_O | METH_COEXIST,
                     PyDoc_STR("L.__contains__(key) -> Check if key is there in L")},
     {"keys", (PyCFunction)LRU_keys, METH_NOARGS,

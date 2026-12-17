@@ -468,3 +468,15 @@ class TestLRU(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class TestGenericAlias(unittest.TestCase):
+    def test_class_getitem(self):
+        alias = LRU[int, str]
+        self.assertIs(alias.__origin__, LRU)
+        self.assertEqual(alias.__args__, (int, str))
+
+    def test_annotated_instance(self):
+        cache: LRU[int, str] = LRU(2)
+        cache[1] = "a"
+        self.assertEqual(cache[1], "a")
